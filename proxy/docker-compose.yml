@@ -1,45 +1,54 @@
-version: "2"
-
 services:
   nginx-proxy:
-    image: jwilder/nginx-proxy
+    image: nginxproxy/nginx-proxy:1.11.8
     container_name: nginx-proxy
     restart: unless-stopped
     mem_limit: 256m
     ports:
       - "80:80"
       - "443:443"
+    environment:
+      TRUST_DOWNSTREAM_PROXY: "false"
+      LOG_FORMAT_ESCAPE: json
+      LOG_FORMAT: '{"ts":"$$time_iso8601","host":"$$host","ip":"$$remote_addr","method":"$$request_method","uri":"$$request_uri","proto":"$$server_protocol","status":$$status,"bytes":$$body_bytes_sent,"rt":$$request_time,"urt":"$$upstream_response_time","ref":"$$http_referer","ua":"$$http_user_agent","sfm":"$$http_sec_fetch_mode","sfd":"$$http_sec_fetch_dest","sfs":"$$http_sec_fetch_site","origin":"$$http_origin","rsc":"$$http_rsc","prefetch":"$$http_next_router_prefetch","purpose":"$$http_sec_purpose","lang":"$$http_accept_language","internal":"$$cookie_fwm_internal"}'
     volumes:
-      - /etc/nginx/vhost.d
-      - "/etc/nginx/certs"
-      - "/usr/share/nginx/html"
+      - certs:/etc/nginx/certs
+      - vhost:/etc/nginx/vhost.d
+      - html:/usr/share/nginx/html
       - /var/run/docker.sock:/tmp/docker.sock:ro
-      - ./client_max_body_size.conf:/etc/nginx/conf.d/client_max_body_size.conf
+      - ./client_max_body_size.conf:/etc/nginx/conf.d/client_max_body_size.conf:ro
     networks:
       - proxy
 
-  nginx-gen:
-    image: jwilder/docker-gen
-    command: -notify-sighup nginx-proxy -watch -wait 5s:30s /etc/docker-gen/templates/nginx.tmpl /etc/nginx/conf.d/default.conf
-    container_name: nginx-gen
-    restart: unless-stopped
-    volumes:
-      - "/usr/share/nginx/html"
-      - "/etc/nginx/certs"
-      - /var/run/docker.sock:/tmp/docker.sock:ro
-      - "/etc/docker-gen/templates/nginx.tmpl"
-
   letsencrypt:
-    image: jrcs/letsencrypt-nginx-proxy-companion
+    image: nginxproxy/acme-companion:2.8.3
     container_name: letsencrypt
     restart: unless-stopped
     mem_limit: 128m
-    volumes_from:
-      - nginx-proxy
+    environment:
+      NGINX_PROXY_CONTAINER: nginx-proxy
     volumes:
+      - certs:/etc/nginx/certs
+      - vhost:/etc/nginx/vhost.d
+      - html:/usr/share/nginx/html
+      - acme:/etc/acme.sh
       - /var/run/docker.sock:/var/run/docker.sock:ro
+
+volumes:
+  certs:
+    external: true
+    name: fwm_proxy_certs
+  vhost:
+    external: true
+    name: fwm_proxy_vhost
+  html:
+    external: true
+    name: fwm_proxy_html
+  acme:
+    external: true
+    name: fwm_proxy_acme
 
 networks:
   proxy:
-    external:
-      name: nginx-proxy
+    external: true
+    name: nginx-proxy

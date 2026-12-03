@@ -21,3 +21,8 @@ scrape_configs:
   - job_name: crawlers
     static_configs:
       - targets: ["fwm-crawlers:9464"]
+
+  # Proxy traffic by vhost and traffic class (Alloy, from nginx-proxy logs)
+  - job_name: alloy
+    static_configs:
+      - targets: ["alloy:12345"]

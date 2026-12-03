@@ -48,14 +48,18 @@ services:
     mem_limit: 256m
     depends_on:
       - loki
+      - geoip
     command:
       - run
       - /etc/alloy/config.alloy
       - --storage.path=/var/lib/alloy/data
       - --disable-reporting
+      # Proxy traffic metrics (fwm_http_*), scraped by Prometheus
+      - --server.http.listen-addr=0.0.0.0:12345
     volumes:
       - ../../data/alloy/:/var/lib/alloy/data
       - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - ../../data/geoip/:/etc/alloy/geoip:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
       - monitoring
@@ -68,8 +72,8 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
-      - --storage.tsdb.retention.time=21d
-      - --storage.tsdb.retention.size=5GB
+      - --storage.tsdb.retention.time=400d
+      - --storage.tsdb.retention.size=8GB
     volumes:
       - ../../data/prometheus/:/prometheus
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
@@ -97,6 +101,17 @@ services:
       - /dev/kmsg
     networks:
       - monitoring
+
+  # Country and ASN databases for Alloy (DB-IP Lite, no account needed)
+  geoip:
+    image: alpine:${ALPINE_VERSION}
+    container_name: fwm-geoip
+    restart: unless-stopped
+    mem_limit: 32m
+    command: ["/update.sh"]
+    volumes:
+      - ../../data/geoip/:/geoip
+      - ./geoip/update.sh:/update.sh:ro
 
   node-exporter:
     image: prom/node-exporter:${NODE_EXPORTER_VERSION}

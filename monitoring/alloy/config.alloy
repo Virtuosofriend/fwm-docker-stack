@@ -54,3 +54,225 @@ loki.write "local" {
     url = "http://loki:3100/loki/api/v1/push"
   }
 }
+
+// ---------------------------------------------------------------------------
+// Proxy access logs: one JSON line per request (LOG_FORMAT in
+// proxy/docker-compose.yml). Each request gets a traffic class, is counted in
+// Prometheus (fwm_http_requests_total) and is shipped to Loki.
+// Own pipeline, so a problem here never stops the crawler logs.
+//
+// Loki labels: container, vhost, class. Prometheus labels: + kind, status_class.
+// Never IP, UA, path or country as labels: they go in the line or in
+// structured metadata.
+// ---------------------------------------------------------------------------
+
+discovery.relabel "proxy" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/nginx-proxy"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "proxy" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.proxy.output
+  forward_to = [loki.process.access.receiver]
+}
+
+loki.process "access" {
+  // nginx and docker-gen run under forego, which colours and prefixes each line
+  stage.replace {
+    expression = `(\x1b\[[0-9;]*m)`
+    replace    = ""
+  }
+
+  stage.drop {
+    expression          = `^dockergen\.1 `
+    drop_counter_reason = "dockergen"
+  }
+
+  stage.replace {
+    expression = `^(nginx\.1\s*\|\s*)`
+    replace    = ""
+  }
+
+  // Access lines only; nginx error lines pass through unlabelled
+  stage.match {
+    selector = `{container="nginx-proxy"} |= "{\"ts\":"`
+
+    stage.json {
+      expressions = {
+        host     = "",
+        ip       = "",
+        method   = "",
+        uri      = "",
+        proto    = "",
+        status   = "",
+        bytes    = "",
+        ref      = "",
+        ua       = "",
+        sfm      = "",
+        rsc      = "",
+        prefetch = "",
+        purpose  = "",
+        internal = "",
+      }
+    }
+
+    stage.geoip {
+      source  = "ip"
+      db      = "/etc/alloy/geoip/dbip-country-lite.mmdb"
+      db_type = "country"
+    }
+
+    stage.geoip {
+      source  = "ip"
+      db      = "/etc/alloy/geoip/dbip-asn-lite.mmdb"
+      db_type = "asn"
+    }
+
+    stage.template {
+      source   = "path"
+      template = `{{ regexReplaceAll "[?#].*$" (lower .uri) "" }}`
+    }
+
+    // Host is set by the client: unknown ones become "other"
+    stage.template {
+      source   = "vhost"
+      template = `{{ $h := lower .host }}{{ if regexMatch "^(www[.])?myweathr[.]com$|^(backend|forecastmap|grafana|stats)[.]myweathr[.]com$" $h }}{{ $h }}{{ else }}other{{ end }}`
+    }
+
+    stage.template {
+      source   = "status_class"
+      template = `{{ substr 0 1 .status }}xx`
+    }
+
+    // page | prefetch | redirect | asset | api | other
+    stage.template {
+      source   = "kind"
+      template = `{{- $p := .path -}}
+{{- if eq .vhost "backend.myweathr.com" -}}{{ if hasPrefix "/assets/" $p }}asset{{ else }}api{{ end }}
+{{- else if not (regexMatch "^(GET|HEAD)$" .method) -}}api
+{{- else if regexMatch "^30[1278]$" .status -}}redirect
+{{- else if regexMatch "^/(robots[.]txt|sitemap[^/]*|[.]well-known/|google[0-9a-f]+[.]html|ads[.]txt)" $p -}}other
+{{- else if regexMatch "^/_next/(static|image)/|^/(assets|weather_icons|icons)/|^/(favicon|apple-touch-icon|android-chrome|site[.]webmanifest|manifest)|[.](js|mjs|css|map|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|mp4|webm|json|txt|xml)$" $p -}}asset
+{{- else if regexMatch "^/(api|_next)/" $p -}}api
+{{- else if or (ne .prefetch "") (contains "prefetch" (lower .purpose)) -}}prefetch
+{{- else -}}page
+{{- end -}}`
+    }
+
+    // Who the client says it is
+    stage.template {
+      source   = "ua_class"
+      template = `{{- $u := lower .ua -}}
+{{- if or (eq $u "") (eq $u "-") -}}tool
+{{- else if regexMatch "zgrab|masscan|nmap|nuclei|nikto|sqlmap|wpscan|censysinspect|expanse|internetmeasurement|leakix|shodan|paloaltonetworks|wp-safe-scanner" $u -}}scanner
+{{- else if regexMatch "gptbot|chatgpt-user|oai-searchbot|exabot|exasearchbot|claudebot|claude-user|claude-searchbot|anthropic-ai|perplexitybot|perplexity-user|ccbot|bytespider|amazonbot|amzn-searchbot|meta-externalagent|meta-externalfetcher|meta-webindexer|facebookbot|google-cloudvertexbot|cohere-ai|diffbot|youbot|mistralai-user|duckassistbot|ai2bot|timpibot|omgili|img2dataset|imagesiftbot|novaact|tiktokspider|iaskspider" $u -}}ai
+{{- else if regexMatch "googlebot|google-inspectiontool|googleother|google-read-aloud|storebot-google|adsbot-google|mediapartners-google|bingbot|bingpreview|msnbot|duckduckbot|yandex|applebot|baiduspider|seznambot|qwantbot|mojeekbot|petalbot|bravebot|yeti/" $u -}}search
+{{- else if regexMatch "ahrefs|semrush|siteauditbot|mj12bot|dotbot|dataforseo|serpstat|barkrowler|blexbot|seokicks|megaindex|rogerbot|screaming frog|sistrix|linkpadbot" $u -}}seo
+{{- else if regexMatch "facebookexternalhit|facebookcatalog|twitterbot|telegrambot|whatsapp|viber|discordbot|slackbot|slack-imgproxy|linkedinbot|skypeuripreview|pinterest|redditbot|mastodon|bluesky|cardyb|embedly|iframely|vkshare|snapchat" $u -}}social
+{{- else if regexMatch "uptimerobot|uptime-kuma|betteruptime|better stack|pingdom|statuscake|site24x7|freshping|hetrixtools|updown[.]io|checkly|gtmetrix|chrome-lighthouse|pagespeed" $u -}}monitor
+{{- else if regexMatch "curl|wget|python|aiohttp|httpx|go-http-client|okhttp|java/|apache-httpclient|axios|node-fetch|undici|^node$|scrapy|headlesschrome|phantomjs|puppeteer|playwright|selenium|libwww|lwp-|httpclient|postman|insomnia|guzzle|ruby|perl/|php/|reqwest|dalvik" $u -}}tool
+{{- else if regexMatch "bot|crawl|spider|slurp|scan|fetch|preview|archiv|checker|validator|monitor" $u -}}bot_other
+{{- else if not (contains "mozilla/" $u) -}}tool
+{{- else -}}browser
+{{- end -}}`
+    }
+
+    // Final class. internal: our own services (Docker network, the server's
+    // own IP for the SSR hairpin) and browsers with the fwm_internal=1 cookie.
+    // suspect: a browser UA from a cloud, hosting or VPN provider, or a page
+    // load without the Sec-Fetch-* headers or HTTP/2 every current browser uses.
+    stage.template {
+      source   = "class"
+      template = `{{- if or (regexMatch "^(10|127)[.]|^172[.](1[6-9]|2[0-9]|3[01])[.]|^185[.]197[.]195[.]251$" .ip) (eq .internal "1") -}}internal
+{{- else if regexMatch "[.](php[0-9]?|aspx?|jsp|cgi|env|ini|bak|sql|old|swp)$|/[.](git|env|aws|svn|hg|ht|ds_store|vscode)|/wp-|/wordpress|xmlrpc|/cgi-bin|phpmyadmin|/vendor/|/actuator|/boaform|/hnap1|/owa/|/autodiscover|/solr/|/telescope" .path -}}scanner
+{{- else if ne .ua_class "browser" -}}{{ .ua_class }}
+{{- else if regexMatch "amazon|google llc|google ireland|google cloud|microsoft|hetzner|ovh|digitalocean|linode|akamai connected cloud|contabo|scaleway|oracle|alibaba|tencent|huawei|vultr|the constant company|choopa|leaseweb|hostinger|ionos|netcup|kamatera|datacamp|m247|hostroyale|datacenter|data center|hosting|colocrossing|psychz|quadranet|frantech|zenlayer" (lower .geoip_autonomous_system_organization) -}}suspect
+{{- else if and (eq .kind "page") (eq .method "GET") (or (eq .sfm "") (hasPrefix "HTTP/1" .proto)) -}}suspect
+{{- else -}}human
+{{- end -}}`
+    }
+
+    stage.template {
+      source   = "device"
+      template = `{{- $u := lower .ua -}}
+{{- if or (eq .class "human") (eq .class "suspect") -}}
+{{- if regexMatch "ipad|tablet|kindle|silk/" $u }}tablet{{ else if regexMatch "mobi|iphone|android" $u }}mobile{{ else }}desktop{{ end -}}
+{{- end -}}`
+    }
+
+    // External referrer host; empty for none or our own domains
+    stage.template {
+      source   = "ref_host"
+      template = `{{- $h := regexReplaceAll "^[a-z]+://([^/:?#]+).*$" (lower .ref) "${1}" -}}
+{{- if not (or (eq .ref "") (eq .ref "-") (hasSuffix "myweathr.com" $h)) }}{{ $h }}{{ end -}}`
+    }
+
+    // Short bot name, e.g. "meta-externalagent/1.1" or "curl"
+    stage.template {
+      source   = "agent"
+      template = `{{- $u := lower .ua -}}
+{{- if not (regexMatch "^(human|suspect|internal)$" .class) -}}
+{{- $a := regexFind "[a-z0-9._-]*(bot|crawler|spider|agent|indexer|externalhit|fetcher|scanner|inspectiontool|read-aloud|whatsapp|viber)[a-z0-9._/-]*" $u -}}
+{{- if $a }}{{ $a }}{{ else }}{{ regexFind "^[^/ ;(]+" $u }}{{ end -}}
+{{- end -}}`
+    }
+
+    stage.labels {
+      values = {
+        vhost        = "",
+        class        = "",
+        kind         = "",
+        status_class = "",
+      }
+    }
+
+    stage.metrics {
+      metric.counter {
+        name              = "http_requests_total"
+        prefix            = "fwm_"
+        description       = "Requests through nginx-proxy by vhost, traffic class, kind and status class"
+        match_all         = true
+        action            = "inc"
+        max_idle_duration = "24h"
+      }
+
+      metric.counter {
+        name              = "http_response_bytes_total"
+        prefix            = "fwm_"
+        description       = "Response body bytes through nginx-proxy"
+        source            = "bytes"
+        action            = "add"
+        max_idle_duration = "24h"
+      }
+    }
+
+    stage.label_drop {
+      values = ["kind", "status_class"]
+    }
+
+    stage.structured_metadata {
+      values = {
+        kind     = "",
+        country  = "geoip_country_name",
+        asn_org  = "geoip_autonomous_system_organization",
+        device   = "",
+        ref_host = "",
+        agent    = "",
+      }
+    }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
