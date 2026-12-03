@@ -140,6 +140,7 @@ loki.process "access" {
       db_type = "asn"
     }
 
+    // An empty result removes the key, so later templates read it with `default`
     stage.template {
       source   = "path"
       template = `{{ regexReplaceAll "[?#].*$" (lower .uri) "" }}`
@@ -159,7 +160,7 @@ loki.process "access" {
     // page | prefetch | redirect | asset | api | other
     stage.template {
       source   = "kind"
-      template = `{{- $p := .path -}}
+      template = `{{- $p := default "" .path -}}
 {{- if eq .vhost "backend.myweathr.com" -}}{{ if hasPrefix "/assets/" $p }}asset{{ else }}api{{ end }}
 {{- else if not (regexMatch "^(GET|HEAD)$" .method) -}}api
 {{- else if regexMatch "^30[1278]$" .status -}}redirect
@@ -196,7 +197,7 @@ loki.process "access" {
     stage.template {
       source   = "class"
       template = `{{- if or (regexMatch "^(10|127)[.]|^172[.](1[6-9]|2[0-9]|3[01])[.]|^185[.]197[.]195[.]251$" .ip) (eq .internal "1") -}}internal
-{{- else if regexMatch "[.](php[0-9]?|aspx?|jsp|cgi|env|ini|bak|sql|old|swp)$|/[.](git|env|aws|svn|hg|ht|ds_store|vscode)|/wp-|/wordpress|xmlrpc|/cgi-bin|phpmyadmin|/vendor/|/actuator|/boaform|/hnap1|/owa/|/autodiscover|/solr/|/telescope" .path -}}scanner
+{{- else if regexMatch "[.](php[0-9]?|aspx?|jsp|cgi|env|ini|bak|sql|old|swp)$|/[.](git|env|aws|svn|hg|ht|ds_store|vscode)|/wp-|/wordpress|xmlrpc|/cgi-bin|phpmyadmin|/vendor/|/actuator|/boaform|/hnap1|/owa/|/autodiscover|/solr/|/telescope" (default "" .path) -}}scanner
 {{- else if ne .ua_class "browser" -}}{{ .ua_class }}
 {{- else if regexMatch "amazon|google llc|google ireland|google cloud|microsoft|hetzner|ovh|digitalocean|linode|akamai connected cloud|contabo|scaleway|oracle|alibaba|tencent|huawei|vultr|the constant company|choopa|leaseweb|hostinger|ionos|netcup|kamatera|datacamp|m247|hostroyale|datacenter|data center|hosting|colocrossing|psychz|quadranet|frantech|zenlayer" (lower .geoip_autonomous_system_organization) -}}suspect
 {{- else if and (eq .kind "page") (eq .method "GET") (or (eq .sfm "") (hasPrefix "HTTP/1" .proto)) -}}suspect
