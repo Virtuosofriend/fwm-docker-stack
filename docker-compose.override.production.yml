@@ -25,6 +25,7 @@ services:
         NEXT_PUBLIC_APP_BASE_URL: ${NEXT_PUBLIC_APP_BASE_URL}
         NEXT_PUBLIC_POSTHOG_KEY: ${NEXT_PUBLIC_POSTHOG_KEY}
         NEXT_PUBLIC_POSTHOG_HOST: ${NEXT_PUBLIC_POSTHOG_HOST}
+        NEXT_PUBLIC_UMAMI_WEBSITE_ID: ${NEXT_PUBLIC_UMAMI_WEBSITE_ID}
         NEXT_PUBLIC_FORECAST_JSON_FOLDER: ${NEXT_PUBLIC_FORECAST_JSON_FOLDER}
         NEXT_PUBLIC_ASSETS_VERSION: ${NEXT_PUBLIC_ASSETS_VERSION}
         NEXT_PUBLIC_MAPBOX_TOKEN: ${NEXT_PUBLIC_MAPBOX_TOKEN}
@@ -38,6 +39,23 @@ services:
       LETSENCRYPT_HOST: "myweathr.com"
       LETSENCRYPT_EMAIL: "mitssak@hotmail.com"
     networks:
+      - nginx-proxy
+
+  umami:
+    environment:
+      VIRTUAL_HOST_MULTIPORTS: |-
+        stats.myweathr.com:
+        myweathr.com:
+          "/u/script.js":
+            port: 3000
+            dest: "/script.js"
+          "/u/api/send":
+            port: 3000
+            dest: "/api/send"
+      LETSENCRYPT_HOST: "stats.myweathr.com"
+      LETSENCRYPT_EMAIL: "mitssak@hotmail.com"
+    networks:
+      - directus
       - nginx-proxy
 
   forecastmap-app:

@@ -108,6 +108,30 @@ services:
     networks:
       - directus
 
+  umami:
+    image: ghcr.io/umami-software/umami:${UMAMI_VERSION}
+    container_name: fwm-umami
+    restart: unless-stopped
+    init: true
+    mem_limit: 384m
+    depends_on:
+      - database
+    environment:
+      DATABASE_URL: postgresql://umami:${UMAMI_DB_PASSWORD}@database:5432/umami
+      APP_SECRET: ${UMAMI_APP_SECRET}
+      TWO_FACTOR_ENCRYPTION_KEY: ${UMAMI_TWO_FACTOR_KEY}
+      CLIENT_IP_HEADER: x-real-ip
+      SKIP_LOCATION_HEADERS: "1"
+      DISABLE_TELEMETRY: "1"
+      DISABLE_UPDATES: "1"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:3000/api/heartbeat"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - directus
+
 networks:
   directus:
     name: directus
