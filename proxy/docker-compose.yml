@@ -17,6 +17,7 @@ services:
       - html:/usr/share/nginx/html
       - /var/run/docker.sock:/tmp/docker.sock:ro
       - ./client_max_body_size.conf:/etc/nginx/conf.d/client_max_body_size.conf:ro
+      - ./gzip.conf:/etc/nginx/conf.d/gzip.conf:ro
     networks:
       - proxy
 

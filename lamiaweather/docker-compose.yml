@@ -1,0 +1,19 @@
+services:
+  lamiaweather:
+    build:
+      context: ../../../lamiaweather
+      dockerfile: prod.Dockerfile
+    container_name: lamiaweather-website
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      VIRTUAL_HOST: "www.lamiaweather.com,lamiaweather.com"
+      VIRTUAL_PORT: 4321
+      LETSENCRYPT_HOST: "www.lamiaweather.com,lamiaweather.com"
+      LETSENCRYPT_EMAIL: "mitssak@hotmail.com"
+    networks:
+      - nginx-proxy
+
+networks:
+  nginx-proxy:
+    external: true
