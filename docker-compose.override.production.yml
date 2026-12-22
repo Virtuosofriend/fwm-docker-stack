@@ -50,6 +50,13 @@ services:
           "/u/api/send":
             port: 3000
             dest: "/api/send"
+        www.lamiaweather.com:
+          "/u/script.js":
+            port: 3000
+            dest: "/script.js"
+          "/u/api/send":
+            port: 3000
+            dest: "/api/send"
       LETSENCRYPT_HOST: "stats.myweathr.com"
       LETSENCRYPT_EMAIL: "mitssak@hotmail.com"
     networks:
