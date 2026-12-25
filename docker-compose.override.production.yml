@@ -28,6 +28,7 @@ services:
         NEXT_PUBLIC_ASSETS_VERSION: ${NEXT_PUBLIC_ASSETS_VERSION}
         NEXT_PUBLIC_MAPBOX_TOKEN: ${NEXT_PUBLIC_MAPBOX_TOKEN}
         CONFIG_REVALIDATE_SECRET: ${CONFIG_REVALIDATE_SECRET}
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY}
     restart: always
     mem_limit: 2560m
     environment:
@@ -36,6 +37,7 @@ services:
       VIRTUAL_PORT: 3000
       LETSENCRYPT_HOST: "myweathr.com"
       LETSENCRYPT_EMAIL: "mitssak@hotmail.com"
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY}
     networks:
       - nginx-proxy
 
